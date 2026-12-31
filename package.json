@@ -1,0 +1,11 @@
+{
+  "name": "ai-agent-vmeste",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": "^24.24.0 || ^26.0.0" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test stage2.test.mjs stage3.test.mjs stage4.test.mjs stage5.test.mjs render.test.mjs request-body.test.mjs",
+    "build": "node --check server.mjs"
+  }
+}

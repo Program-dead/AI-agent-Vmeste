@@ -75,8 +75,11 @@ function completeProfile(role, profile, educationUploaded) {
   return role === 'supervisor' && Boolean(profile.supervisionTraining && profile.individualPrice && profile.groupPrice);
 }
 
-export function openAccountStore(root, directory, { existingOnly = false } = {}) {
-  const database = new DatabaseSync(databasePath(root, directory, existingOnly));
+export function openAccountStore(root, directory, { existingOnly = false, ephemeral = false } = {}) {
+  if (ephemeral && (directory !== undefined || existingOnly)) {
+    throw new Error('Демонстрационная база в памяти несовместима с DATA_DIR и existingOnly.');
+  }
+  const database = new DatabaseSync(ephemeral ? ':memory:' : databasePath(root, directory, existingOnly));
 
   function transaction(operation) {
     database.exec('BEGIN IMMEDIATE');

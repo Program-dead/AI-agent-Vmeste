@@ -1,4 +1,5 @@
 const byId = id => document.getElementById(id);
+const cloudDemo = document.body?.dataset?.demoMode === 'true';
 const loginForm = byId('admin-login');
 const workspace = byId('admin-workspace');
 const profileSelect = byId('admin-profile-select');
@@ -81,6 +82,11 @@ function formField(name, title, type, value, options = {}) {
     control.inputMode = 'numeric';
   }
   control.value = value ?? '';
+  if (cloudDemo && (type === 'text' || type === 'textarea')) {
+    control.readOnly = true;
+    control.value = value || (name === 'topic' ? 'Демонстрационная интервизия' : 'Демонстрационные сведения');
+    control.defaultValue = control.value;
+  }
   element.append(control);
   return element;
 }
@@ -102,7 +108,7 @@ async function request(path, { method = 'GET', body, download } = {}) {
     headers['Content-Type'] = 'application/json';
   }
   const response = await fetch('/api/admin/' + path, { method, headers, body: JSON.stringify(body), cache: 'no-store' })
-    .catch(() => { throw new Error('Локальный сервер недоступен.'); });
+    .catch(() => { throw new Error(cloudDemo ? 'Сервер демонстрации недоступен.' : 'Локальный сервер недоступен.'); });
   if (download && response.ok) return response.blob();
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) {
@@ -359,6 +365,11 @@ async function openWorkspace(user) {
   await loadOverview();
 }
 
+if (cloudDemo) {
+  loginForm.elements.login.value = 'demo-admin';
+  loginForm.elements.login.readOnly = true;
+  loginForm.elements.password.pattern = 'Demo![a-f0-9]{32}';
+}
 byId('admin-meeting-create').append(meetingForm());
 loginForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -368,6 +379,7 @@ loginForm.addEventListener('submit', event => {
     password.value = '';
     const data = await request('login', { method: 'POST', body });
     loginForm.reset();
+    if (cloudDemo) loginForm.elements.login.value = 'demo-admin';
     await openWorkspace(data.user);
   });
 });

@@ -161,6 +161,8 @@ let sessionReady = false;
 let sessionLoading = false;
 let accountPending = false;
 let refreshAfterAction = false;
+const cloudDemo = document.body?.dataset?.demoMode === 'true';
+let demoCredentialsButton;
 let registering = false;
 let activeLogin = null;
 let activeRole;
@@ -170,6 +172,10 @@ const consultationButtons = new Set();
 
 function openRequest(entry, action) {
   form.reset();
+  if (cloudDemo) {
+    form.elements.name.value = 'Демо-пользователь';
+    form.elements.email.value = 'demo@example.invalid';
+  }
   form.hidden = false;
   confirmation.hidden = true;
   document.querySelector('#request-title').textContent = action;
@@ -423,6 +429,10 @@ function setRegistrationMode(enabled) {
   authForm.elements.role.disabled = !enabled;
   authForm.elements.password.autocomplete = enabled ? 'new-password' : 'current-password';
   authForm.elements.password.value = '';
+  if (cloudDemo) {
+    demoCredentialsButton.hidden = !enabled;
+    authForm.elements.password.type = enabled ? 'text' : 'password';
+  }
   document.querySelector('#login-hint').hidden = !enabled;
   document.querySelector('#password-hint').hidden = !enabled;
   showFeedback(authFeedback);
@@ -539,10 +549,18 @@ function showSession(session, moveFocus = false) {
     consultationButtons.clear();
     appointmentList.replaceChildren();
     slotList.replaceChildren();
-    for (const input of profileFields) input.value = profile?.[input.name] ?? '';
+    for (const input of profileFields) {
+      input.value = profile?.[input.name] ?? (cloudDemo && input.type !== 'number' ? 'Демонстрационные сведения' : '');
+      if (cloudDemo && input.type !== 'number') input.readOnly = true;
+    }
     activeLogin = login;
   }
 
+  if (cloudDemo && profile) {
+    for (const input of profileFields) {
+      if (input.type !== 'number' && profile[input.name] !== undefined) input.value = profile[input.name];
+    }
+  }
   activeRole = user?.role;
   showBookingSelection();
   const canBook = activeRole === 'psychologist' || activeRole === 'client';
@@ -617,7 +635,7 @@ async function accountRequest(path, { method = 'GET', body, pdf, cabinetLogin } 
     body: pdf ?? (body === undefined ? undefined : JSON.stringify(body)),
     cache: 'no-store',
   }).catch(() => {
-    throw new Error('Не удалось связаться с локальным сервером. Проверьте, запущен ли он.');
+    throw new Error(cloudDemo ? 'Сервер демонстрации недоступен. Попробуйте позже.' : 'Не удалось связаться с локальным сервером. Проверьте, запущен ли он.');
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
@@ -703,6 +721,33 @@ async function runAccountAction(feedback, pendingMessage, action, requiresSessio
   }
 }
 
+if (cloudDemo) {
+  const hex = size => Array.from(crypto.getRandomValues(new Uint8Array(size)), byte => byte.toString(16).padStart(2, '0')).join('');
+  authForm.elements.login.pattern = 'demo-[a-f0-9]{12}';
+  authForm.elements.password.pattern = 'Demo![a-f0-9]{32}';
+  demoCredentialsButton = document.createElement('button');
+  demoCredentialsButton.type = 'button';
+  demoCredentialsButton.className = 'button button-secondary';
+  demoCredentialsButton.textContent = 'Создать тестовые логин и пароль';
+  demoCredentialsButton.hidden = true;
+  authToggle.insertAdjacentElement('afterend', demoCredentialsButton);
+  demoCredentialsButton.addEventListener('click', () => {
+    authForm.elements.login.value = 'demo-' + hex(6);
+    authForm.elements.password.value = 'Demo!' + hex(16);
+    showFeedback(authFeedback, 'Сохраните эти тестовые данные до регистрации. Не используйте свой обычный пароль.');
+  });
+  accountButtons.push(demoCredentialsButton);
+  const pdfInput = educationForm.elements.pdf;
+  pdfInput.required = false;
+  pdfInput.disabled = true;
+  pdfInput.closest('label').hidden = true;
+  form.elements.name.readOnly = true;
+  form.elements.email.readOnly = true;
+  document.querySelector('#login-hint').textContent = 'Используйте сгенерированный тестовый логин.';
+  document.querySelector('#password-hint').textContent = 'Используйте сгенерированный тестовый пароль.';
+  document.querySelector('#education-hint').textContent = 'Кнопка загружает только встроенный демонстрационный PDF.';
+}
+
 accountRetry.addEventListener('click', () => {
   loadAccount();
   focusAccountHeading(accountTitle);
@@ -749,6 +794,16 @@ profileForm.addEventListener('submit', event => {
 });
 educationForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (cloudDemo) {
+    runAccountAction(educationFeedback, 'Загружаем демонстрационный PDF…', async cabinetLogin => {
+      const response = await fetch('/demo-education.pdf', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Демонстрационный PDF недоступен.');
+      const session = await accountRequest('education', { method: 'PUT', pdf: await response.blob(), cabinetLogin });
+      showSession(session);
+      showFeedback(educationFeedback, 'Демонстрационный PDF сохранён.');
+    }, true);
+    return;
+  }
   const input = educationForm.elements.pdf;
   const pdf = input.files[0];
   if (!pdf || !/\.pdf$/i.test(pdf.name)) {
