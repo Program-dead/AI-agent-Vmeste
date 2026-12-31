@@ -13,19 +13,19 @@ if ((!publication && !demoPayout) || rest.length) {
   let store;
   try {
     const root = fileURLToPath(new URL('.', import.meta.url));
-    store = openAccountStore(root, process.env.DATA_DIR, { existingOnly: true });
+    store = await openAccountStore(root, process.env.DATA_DIR, { existingOnly: true });
     if (demoPayout) {
-      const { changed, amountRub } = store.consultations.markDemoPayout(target);
+      const { changed, amountRub } = await store.consultations.markDemoPayout(target);
       const status = changed ? 'Тестовая выплата отмечена' : 'Тестовая выплата уже отмечена';
       console.log(`Деморежим. ${status} · ${amountRub} ₽.`);
     } else {
-      store.setPublication(target, action === 'publish');
+      await store.setPublication(target, action === 'publish');
       console.log(action === 'publish' ? 'Анкета опубликована.' : 'Анкета снята с публикации.');
     }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
   } finally {
-    store?.close();
+    await store?.close();
   }
 }

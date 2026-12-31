@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { openPostgres, openSqlite } from './database.mjs';
+import { migratePostgres } from './postgres-migrations.mjs';
 import { adminSchema, openAdministration } from './admin-store.mjs';
 import { ConsultationError, consultationSchema, openConsultations } from './consultation-store.mjs';
 import { makePasswordKey, matchesPassword, sessionAgeSeconds, sessionDigest } from './credentials.mjs';
@@ -75,28 +76,19 @@ function completeProfile(role, profile, educationUploaded) {
   return role === 'supervisor' && Boolean(profile.supervisionTraining && profile.individualPrice && profile.groupPrice);
 }
 
-export function openAccountStore(root, directory, { existingOnly = false, ephemeral = false } = {}) {
+export async function openAccountStore(root, directory, { existingOnly = false, ephemeral = false, databaseUrl } = {}) {
   if (ephemeral && (directory !== undefined || existingOnly)) {
     throw new Error('Демонстрационная база в памяти несовместима с DATA_DIR и existingOnly.');
   }
-  const database = new DatabaseSync(ephemeral ? ':memory:' : databasePath(root, directory, existingOnly));
+  if (databaseUrl && !ephemeral) throw new Error('PostgreSQL доступна только в деморежиме.');
+  const database = databaseUrl
+    ? await openPostgres(databaseUrl, migratePostgres)
+    : openSqlite(ephemeral ? ':memory:' : databasePath(root, directory, existingOnly));
+  const { transaction } = database;
 
-  function transaction(operation) {
-    database.exec('BEGIN IMMEDIATE');
+  if (!databaseUrl) {
     try {
-      const result = operation();
-      database.exec('COMMIT');
-      return result;
-    } catch (error) {
-      database.exec('ROLLBACK');
-      throw error;
-    }
-  }
-
-  try {
-    database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-    transaction(() => database.exec(`
-
+      await transaction(() => database.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY,
       login TEXT NOT NULL UNIQUE,
@@ -138,16 +130,18 @@ export function openAccountStore(root, directory, { existingOnly = false, epheme
     ) STRICT;
     ${consultationSchema}
     ${adminSchema}
-    `));
-  } catch (error) {
-    database.close();
-    throw error;
+      `));
+    } catch (error) {
+      await database.close();
+      throw error;
+    }
   }
 
   const insertAccount = database.prepare(`
     INSERT INTO accounts (login, role, salt, password_key) VALUES (?, ?, ?, ?)
     ON CONFLICT(login) DO NOTHING RETURNING id, login, role
   `);
+  const countAccounts = database.prepare('SELECT (SELECT count(*) FROM accounts) + (SELECT count(*) FROM administrators) AS total');
   const findAccount = database.prepare('SELECT * FROM accounts WHERE login = ?');
   const findSession = database.prepare(`
     SELECT a.id, a.login, a.role FROM sessions AS s
@@ -234,10 +228,10 @@ export function openAccountStore(root, directory, { existingOnly = false, epheme
     };
   }
 
-  function view(account) {
+  async function view(account) {
     if (!account) return { user: null };
     const { id, login, role } = account;
-    const row = findCabinetProfile.get(id);
+    const row = await findCabinetProfile.get(id);
     const profile = privateProfile(row, role);
     const educationUploaded = role === 'psychologist' && Boolean(row?.pdfBytes);
     let status = 'draft';
@@ -251,72 +245,75 @@ export function openAccountStore(root, directory, { existingOnly = false, epheme
     return { user: { login, role }, profile, educationUploaded, status };
   }
 
-  function requireSpecialist(login) {
-    const account = findOperatorAccount.get(login);
+  async function requireSpecialist(login) {
+    const account = await findOperatorAccount.get(login);
     if (!account || !rolesWithProfile.includes(account.role)) {
       throw new ConsultationError(404, 'Аккаунт специалиста не найден.');
     }
     return account;
   }
 
-  function applyModeration(account, action, operator = null) {
-    const current = view(account);
+  async function applyModeration(account, action, operator = null) {
+    const current = await view(account);
     switch (action) {
       case 'approve':
         if (current.status === 'blocked') throw new ConsultationError(409, 'Сначала разблокируйте анкету.');
         if (!completeProfile(account.role, current.profile, current.educationUploaded)) {
           throw new ConsultationError(409, 'Анкета не готова к публикации. Заполните её и приложите PDF для психолога.');
         }
-        clearModerationStatus.run(account.id);
+        await clearModerationStatus.run(account.id);
         break;
       case 'unblock':
         if (current.status !== 'blocked') throw new ConsultationError(409, 'Анкета уже разблокирована.');
-        clearBlock.run(account.id);
+        await clearBlock.run(account.id);
         break;
       case 'block':
-        setModerationStatus.run(account.id, 'blocked');
+        await setModerationStatus.run(account.id, 'blocked');
         break;
       case 'reject':
       case 'remove':
         if (current.status === 'blocked') throw new ConsultationError(409, 'Сначала разблокируйте анкету.');
-        setModerationStatus.run(account.id, action === 'reject' ? 'rejected' : 'removed');
+        await setModerationStatus.run(account.id, action === 'reject' ? 'rejected' : 'removed');
         break;
     }
-    updatePublication.run(Number(action === 'approve'), account.id);
-    addModerationEvent.run(account.id, operator, action, Date.now());
+    await updatePublication.run(Number(action === 'approve'), account.id);
+    await addModerationEvent.run(account.id, operator, action, Date.now());
   }
 
-  function removeSession(token) {
-    if (token) deleteSession.run(sessionDigest(token));
+  async function removeSession(token) {
+    if (token) (await deleteSession.run(sessionDigest(token)));
   }
 
-  function startSession(account, previousToken) {
+  async function startSession(account, previousToken) {
     const token = randomBytes(32).toString('base64url');
     const now = Date.now();
-    deleteExpiredSessions.run(now);
-    removeSession(previousToken);
-    insertSession.run(sessionDigest(token), account.id, now + sessionAgeSeconds * 1000);
+    await deleteExpiredSessions.run(now);
+    await removeSession(previousToken);
+    await insertSession.run(sessionDigest(token), account.id, now + sessionAgeSeconds * 1000);
     return { account, token };
   }
 
   return {
-    async register(login, password, role, previousToken) {
+    async register(login, password, role, previousToken, maxAccounts) {
       const { salt, key } = await makePasswordKey(password);
-      return transaction(() => {
-        const account = insertAccount.get(login, role, salt, key);
+      return transaction(async () => {
+        if (maxAccounts !== undefined && (await countAccounts.get()).total >= maxAccounts) {
+          throw new ConsultationError(429, 'Достигнут лимит демонстрационных аккаунтов.');
+        }
+        const account = await insertAccount.get(login, role, salt, key);
         return account && startSession(account, previousToken);
       });
     },
 
     async authenticate(login, password, previousToken) {
-      const row = findAccount.get(login);
+      const row = await findAccount.get(login);
       if (!await matchesPassword(password, row)) return undefined;
       const { id, role } = row;
       return transaction(() => startSession({ id, login, role }, previousToken));
     },
 
-    findSession(token) {
-      return token && findSession.get(sessionDigest(token), Date.now());
+    async findSession(token) {
+      return token && (await findSession.get(sessionDigest(token), Date.now()));
     },
 
     consultations: openConsultations(database, transaction),
@@ -326,85 +323,85 @@ export function openAccountStore(root, directory, { existingOnly = false, epheme
 
     view,
 
-    saveProfile(account, changes, operator) {
-      return transaction(() => {
-        const current = view(account);
+    async saveProfile(account, changes, operator) {
+      return transaction(async () => {
+        const current = await view(account);
         const changed = Object.entries(changes).some(([field, value]) => (current.profile?.[field] ?? null) !== value);
         if (!changed) return current;
 
         const profile = { ...current.profile, ...changes };
-        upsertProfile.run(account.id, profile.displayName, profile.education, profile.experience, profile.methods);
-        upsertCatalogProfile.run(account.id, randomUUID(), profile.requests ?? null,
+        await upsertProfile.run(account.id, profile.displayName, profile.education, profile.experience, profile.methods);
+        (await upsertCatalogProfile.run(account.id, randomUUID(), profile.requests ?? null,
           profile.additionalTraining ?? null, profile.consultationPrice ?? null, profile.supervisionTraining ?? null,
-          profile.individualPrice ?? null, profile.groupPrice ?? null);
-        clearModerationStatus.run(account.id);
-        if (operator) addModerationEvent.run(account.id, operator, 'edit', Date.now());
+          profile.individualPrice ?? null, profile.groupPrice ?? null));
+        await clearModerationStatus.run(account.id);
+        if (operator) (await addModerationEvent.run(account.id, operator, 'edit', Date.now()));
         return view(account);
       });
     },
 
-    saveEducation(account, pdf) {
-      return transaction(() => {
-        upsertEducation.run(account.id, pdf);
-        updatePublication.run(0, account.id);
-        clearModerationStatus.run(account.id);
+    async saveEducation(account, pdf) {
+      return transaction(async () => {
+        await upsertEducation.run(account.id, pdf);
+        await updatePublication.run(0, account.id);
+        await clearModerationStatus.run(account.id);
         return view(account);
       });
     },
 
-    listCatalog(role) {
+    async listCatalog(role) {
       return catalogQueries[role].list.all();
     },
 
-    findCatalogProfile(role, publicId) {
+    async findCatalogProfile(role, publicId) {
       return catalogQueries[role].detail.get(publicId);
     },
 
-    setPublication(login, publish) {
-      return transaction(() => {
-        const account = requireSpecialist(login);
+    async setPublication(login, publish) {
+      return transaction(async () => {
+        const account = await requireSpecialist(login);
         if (publish) {
-          applyModeration(account, 'approve');
+          await applyModeration(account, 'approve');
         } else {
-          updatePublication.run(0, account.id);
-          addModerationEvent.run(account.id, null, 'unpublish', Date.now());
+          await updatePublication.run(0, account.id);
+          await addModerationEvent.run(account.id, null, 'unpublish', Date.now());
         }
       });
     },
 
-    specialists() {
-      return specialistAccounts.all().map(account => {
-        const { user, profile, status, educationUploaded } = view(account);
+    async specialists() {
+      return (await Promise.all((await specialistAccounts.all()).map(async account => {
+        const { user, profile, status, educationUploaded } = await view(account);
         return { ...user, displayName: profile?.displayName ?? null, status, educationUploaded };
-      });
+      })));
     },
 
     requireSpecialist,
 
-    specialistDetails(account) {
-      const row = findCabinetProfile.get(account.id);
+    async specialistDetails(account) {
+      const row = await findCabinetProfile.get(account.id);
       const educationDocument = account.role === 'psychologist' && row.pdfBytes
         ? { sizeBytes: row.pdfBytes } : null;
-      const history = readModerationEvents.all(account.id).map(event => ({
+      const history = (await readModerationEvents.all(account.id)).map(event => ({
         ...event, changedAt: new Date(event.changedAt).toISOString()
       }));
-      return { ...view(account), educationDocument, history };
+      return { ...await view(account), educationDocument, history };
     },
 
-    specialistPdf(account) {
+    async specialistPdf(account) {
       if (account.role !== 'psychologist') return undefined;
-      return educationDocument.get(account.id)?.pdf;
+      return (await educationDocument.get(account.id))?.pdf;
     },
 
-    moderateProfile(account, action, operator) {
-      return transaction(() => {
-        applyModeration(account, action, operator);
+    async moderateProfile(account, action, operator) {
+      return transaction(async () => {
+        await applyModeration(account, action, operator);
         return view(account);
       });
     },
 
-    close() {
-      database.close();
+    async close() {
+      await database.close();
     }
   };
 }

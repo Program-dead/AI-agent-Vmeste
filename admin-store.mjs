@@ -59,6 +59,9 @@ export function openAdministration(database, transaction) {
     ON CONFLICT(login) DO NOTHING
   `);
   const findAdmin = database.prepare('SELECT id, login, salt, password_key FROM administrators WHERE login = ?');
+  const updateAdminPassword = database.prepare('UPDATE administrators SET salt = ?, password_key = ? WHERE id = ?');
+  const deleteAdminSessions = database.prepare('DELETE FROM admin_sessions WHERE admin_id = ?');
+  const deleteAllAdminSessions = database.prepare('DELETE FROM admin_sessions');
   const findAdminSession = database.prepare(`
     SELECT a.login FROM admin_sessions AS s JOIN administrators AS a ON a.id = s.admin_id
     WHERE s.token_digest = ? AND s.expires_at > ?
@@ -91,58 +94,81 @@ export function openAdministration(database, transaction) {
     UPDATE intervision_meetings SET visible = ? WHERE id = ? RETURNING ${publicMeetingFields}, visible
   `);
 
-  function removeSession(token) {
-    if (token) deleteSession.run(sessionDigest(token));
+  async function removeSession(token) {
+    if (token) await deleteSession.run(sessionDigest(token));
   }
 
   return {
     async createAccount(login, password) {
       const { salt, key } = await makePasswordKey(password);
-      return Boolean(insertAdmin.run(login, salt, key).changes);
+      return Boolean((await insertAdmin.run(login, salt, key)).changes);
+    },
+
+    async ensureDemoAccount(login, password) {
+      return transaction(async () => {
+        const existing = await findAdmin.get(login);
+        if (existing && await matchesPassword(password, existing)) return;
+        const { salt, key } = await makePasswordKey(password);
+        if (!existing) {
+          await insertAdmin.run(login, salt, key);
+          return;
+        }
+        await updateAdminPassword.run(salt, key, existing.id);
+        await deleteAdminSessions.run(existing.id);
+      });
+    },
+
+    async disableDemoAccount() {
+      return transaction(async () => {
+        await deleteAllAdminSessions.run();
+      });
     },
 
     async authenticate(login, password, previousToken) {
-      const account = findAdmin.get(login);
+      const account = await findAdmin.get(login);
       if (!await matchesPassword(password, account)) return undefined;
-      return transaction(() => {
+      return transaction(async () => {
+        const current = await findAdmin.get(login);
+        if (!current || current.id !== account.id ||
+            !Buffer.from(current.password_key).equals(Buffer.from(account.password_key))) return undefined;
         const token = randomBytes(32).toString('base64url');
         const now = Date.now();
-        deleteExpiredSessions.run(now);
-        removeSession(previousToken);
-        insertSession.run(sessionDigest(token), account.id, now + sessionAgeSeconds * 1000);
+        await deleteExpiredSessions.run(now);
+        await removeSession(previousToken);
+        await insertSession.run(sessionDigest(token), account.id, now + sessionAgeSeconds * 1000);
         return token;
       });
     },
 
-    findSession(token) {
+    async findSession(token) {
       if (!token) return null;
-      const session = findAdminSession.get(sessionDigest(token), Date.now());
+      const session = await findAdminSession.get(sessionDigest(token), Date.now());
       return session ? { login: session.login, role: 'administrator' } : null;
     },
 
     removeSession,
 
-    users() {
+    async users() {
       return listUsers.all();
     },
 
-    publicMeetings() {
-      return listPublicMeetings.all().map(exposeMeeting);
+    async publicMeetings() {
+      return (await listPublicMeetings.all()).map(exposeMeeting);
     },
 
-    meetings() {
-      return listMeetings.all().map(exposeMeeting);
+    async meetings() {
+      return (await listMeetings.all()).map(exposeMeeting);
     },
 
-    saveMeeting(id, { topic, startsAt, capacity, freeSeats, priceRub }) {
+    async saveMeeting(id, { topic, startsAt, capacity, freeSeats, priceRub }) {
       const values = [topic, startsAt, capacity, freeSeats, priceRub];
-      const row = id ? updateMeeting.get(...values, id) : insertMeeting.get(randomUUID(), ...values);
+      const row = id ? (await updateMeeting.get(...values, id)) : (await insertMeeting.get(randomUUID(), ...values));
       if (!row) throw new ConsultationError(404, 'Встреча не найдена.');
       return exposeMeeting(row);
     },
 
-    setMeetingVisibility(id, visible) {
-      const row = setMeetingVisibility.get(Number(visible), id);
+    async setMeetingVisibility(id, visible) {
+      const row = await setMeetingVisibility.get(Number(visible), id);
       if (!row) throw new ConsultationError(404, 'Встреча не найдена.');
       return exposeMeeting(row);
     }

@@ -67,12 +67,12 @@ try {
   const confirmation = await readHidden('Повторите пароль (ввод скрыт): ');
   if (password !== confirmation) throw new Error('Пароли различаются.');
   const root = fileURLToPath(new URL('.', import.meta.url));
-  store = openAccountStore(root, process.env.DATA_DIR);
+  store = await openAccountStore(root, process.env.DATA_DIR);
   if (!await store.administration.createAccount(login, password)) throw new Error('Этот логин администратора уже занят.');
   console.log('Локальный аккаунт администратора создан. Откройте /admin на локальном сервере.');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
-  store?.close();
+  await store?.close();
 }

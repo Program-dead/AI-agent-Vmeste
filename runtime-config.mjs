@@ -50,8 +50,31 @@ export function readRuntimeConfig(env = process.env) {
       && (!demoMode || !validDemoPassword(env.DEMO_ADMIN_PASSWORD))) {
     throw new Error('DEMO_ADMIN_PASSWORD разрешён только в деморежиме и должен иметь формат Demo! и 32 строчных hex-символа.');
   }
+  let databaseUrl;
+  if (env.DATABASE_URL !== undefined) {
+    if (!demoMode) throw new Error('DATABASE_URL разрешена только в деморежиме.');
+    let url;
+    try {
+      url = new URL(env.DATABASE_URL);
+    } catch {
+      throw new Error('Некорректная переменная DATABASE_URL.');
+    }
+    if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname
+        || !url.username || url.pathname.length < 2 || url.hash) {
+      throw new Error('DATABASE_URL должна указывать на выделенную PostgreSQL для демонстрации.');
+    }
+    if ([...url.searchParams.keys()].some(key => !['sslmode', 'channel_binding'].includes(key))) {
+      throw new Error('DATABASE_URL содержит неподдерживаемые параметры подключения.');
+    }
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (!local || env.RENDER === 'true') {
+      // Do not allow compatibility options to downgrade certificate verification.
+      url.searchParams.set('sslmode', 'verify-full');
+    }
+    databaseUrl = url.href;
+  }
   return {
-    host, port, demoMode, publicOrigin, secureCookies: cloud,
+    host, port, demoMode, publicOrigin, secureCookies: cloud, databaseUrl,
     demoAdminPassword: env.DEMO_ADMIN_PASSWORD
   };
 }

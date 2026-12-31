@@ -146,21 +146,21 @@ test('Конфигурация Render и точные проверки заго�
 });
 
 test('SQLite деморежима изолирована в памяти и удаляется при закрытии (без сети)', async () => {
-  assert.throws(() => openAccountStore(root, '.local-data', { ephemeral: true }), /DATA_DIR/);
-  assert.throws(() => openAccountStore(root, undefined, { ephemeral: true, existingOnly: true }), /existingOnly/);
-  const first = openAccountStore(root, undefined, { ephemeral: true });
+  await assert.rejects(() => openAccountStore(root, '.local-data', { ephemeral: true }), /DATA_DIR/);
+  await assert.rejects(() => openAccountStore(root, undefined, { ephemeral: true, existingOnly: true }), /existingOnly/);
+  const first = await openAccountStore(root, undefined, { ephemeral: true });
   let token;
   try {
     const session = await first.register(login, password, 'client');
     token = session.token;
-    assert.equal(first.findSession(token).login, login);
-  } finally { first.close(); }
-  const second = openAccountStore(root, undefined, { ephemeral: true });
+    assert.equal((await first.findSession(token)).login, login);
+  } finally { await first.close(); }
+  const second = await openAccountStore(root, undefined, { ephemeral: true });
   try {
-    assert.equal(second.findSession(token), undefined);
+    assert.equal(await second.findSession(token), undefined);
     assert.equal(await second.authenticate(login, password), undefined);
     assert.ok(await second.register(login, password, 'client'));
-  } finally { second.close(); }
+  } finally { await second.close(); }
 });
 
 test('Публичный запуск без DEMO_MODE или без HTTPS-адреса запрещён до запуска сервера', () => {

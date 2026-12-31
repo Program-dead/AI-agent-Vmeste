@@ -206,65 +206,65 @@ export function openConsultations(database, transaction) {
   `);
 
   return {
-    publicSlots(publicId) {
-      const slots = publicSlots.all(Date.now(), publicId);
+    async publicSlots(publicId) {
+      const slots = await publicSlots.all(Date.now(), publicId);
       if (!slots.length) throw new ConsultationError(404, 'Публичная анкета не найдена.');
       return slots[0].id === null ? [] : slots.map(exposeTimes);
     },
 
-    slots(account) {
-      return ownSlots.all(account.id, Date.now()).map(exposeTimes);
+    async slots(account) {
+      return (await ownSlots.all(account.id, Date.now())).map(exposeTimes);
     },
 
-    addSlot(account, startsAt) {
-      return transaction(() => {
+    async addSlot(account, startsAt) {
+      return transaction(async () => {
         if (startsAt <= Date.now()) throw new ConsultationError(400, 'Выберите время в будущем.');
         const endsAt = startsAt + durationMs;
-        if (findOverlap.get(account.id, endsAt, startsAt)) {
+        if ((await findOverlap.get(account.id, endsAt, startsAt))) {
           throw new ConsultationError(409, 'Это время пересекается с другим слотом.');
         }
         const id = randomUUID();
-        insertSlot.run(id, account.id, startsAt, endsAt);
+        await insertSlot.run(id, account.id, startsAt, endsAt);
         return exposeTimes({ id, startsAt, endsAt });
       });
     },
 
-    removeSlot(account, id) {
-      transaction(() => {
-        if (!removeSlot.run(id, account.id, Date.now()).changes) {
+    async removeSlot(account, id) {
+      await transaction(async () => {
+        if (!(await removeSlot.run(id, account.id, Date.now())).changes) {
           throw new ConsultationError(404, 'Свободное время не найдено.');
         }
       });
     },
 
-    appointments(account, includeFinance = false) {
+    async appointments(account, includeFinance = false) {
       if (includeFinance) {
         return account.role === 'client'
-          ? clientFinances.all(account.id).map(exposeClientFinance)
-          : psychologistFinances.all(account.id).map(exposePsychologistFinance);
+          ? (await clientFinances.all(account.id)).map(exposeClientFinance)
+          : (await psychologistFinances.all(account.id)).map(exposePsychologistFinance);
       }
-      return getAppointments.all(account.id, account.id).map(exposeTimes);
+      return (await getAppointments.all(account.id, account.id)).map(exposeTimes);
     },
 
-    book(account, { publicId, slotId, expectedPrice }) {
-      return transaction(() => {
-        const psychologist = publishedPsychologist.get(publicId);
+    async book(account, { publicId, slotId, expectedPrice }) {
+      return transaction(async () => {
+        const psychologist = await publishedPsychologist.get(publicId);
         if (!psychologist) throw new ConsultationError(404, 'Публичная анкета не найдена.');
         if (expectedPrice !== undefined && expectedPrice !== psychologist.priceRub) {
           throw new ConsultationError(409, 'Стоимость изменилась. Выберите время в анкете заново.');
         }
-        if (!findBookableSlot.get(slotId, psychologist.id, Date.now())) {
+        if (!(await findBookableSlot.get(slotId, psychologist.id, Date.now()))) {
           throw new ConsultationError(409, 'Это время уже недоступно. Выберите другое время.');
         }
         const id = randomUUID();
-        insertAppointment.run(id, slotId, account.id, psychologist.psychologistName, psychologist.priceRub);
-        return exposeTimes(getAppointment.get(id, account.id, account.id));
+        await insertAppointment.run(id, slotId, account.id, psychologist.psychologistName, psychologist.priceRub);
+        return exposeTimes((await getAppointment.get(id, account.id, account.id)));
       });
     },
 
-    changeAppointment(account, id, action) {
-      return transaction(() => {
-        const row = getAppointment.get(id, account.id, account.id);
+    async changeAppointment(account, id, action) {
+      return transaction(async () => {
+        const row = await getAppointment.get(id, account.id, account.id);
         if (!row) throw new ConsultationError(404, 'Запись не найдена.');
         const now = Date.now();
         const cancelling = action === 'cancel';
@@ -274,32 +274,32 @@ export function openConsultations(database, transaction) {
             : 'Отметить состоявшейся можно только запись после окончания консультации.');
         }
         const status = cancelling ? 'cancelled' : 'completed';
-        updateAppointment.run(status, id);
-        if (cancelling) refundPayment.run(now, id);
-        else accrue.run(now, id);
+        await updateAppointment.run(status, id);
+        if (cancelling) (await refundPayment.run(now, id));
+        else (await accrue.run(now, id));
         return exposeTimes({ ...row, status });
       });
     },
 
-    pay(account, id) {
-      return transaction(() => {
-        const row = payableAppointment.get(id, account.id);
+    async pay(account, id) {
+      return transaction(async () => {
+        const row = await payableAppointment.get(id, account.id);
         if (!row) throw new ConsultationError(404, 'Запись не найдена.');
         if (row.status === 'cancelled') throw new ConsultationError(409, 'Запись отменена. Тестовая оплата недоступна.');
 
-        const existing = getPayment.get(id);
+        const existing = await getPayment.get(id);
         if (existing) return exposePayment(existing);
         if (row.priceRub !== demoTariff.priceRub) throw new ConsultationError(409, tariffNotConfigured);
 
         const now = Date.now();
-        insertPayment.run(id, demoCurrency, row.priceRub, demoTariff.rewardRub, demoTariff.commissionRub, now);
-        accrue.run(now, id);
-        return exposePayment(getPayment.get(id));
+        await insertPayment.run(id, demoCurrency, row.priceRub, demoTariff.rewardRub, demoTariff.commissionRub, now);
+        await accrue.run(now, id);
+        return exposePayment((await getPayment.get(id)));
       });
     },
 
-    administrativeAppointments() {
-      return administrativeAppointments.all().map(row => {
+    async administrativeAppointments() {
+      return (await administrativeAppointments.all()).map(row => {
         const { rewardRub, commissionRub, accruedAt, paidOutAt, ...clientRow } = row;
         const appointment = exposeClientFinance(clientRow);
         if (accruedAt !== null) {
@@ -312,10 +312,10 @@ export function openConsultations(database, transaction) {
       });
     },
 
-    markDemoPayout(id) {
-      return transaction(() => {
-        const changed = Boolean(markPayout.run(Date.now(), id).changes);
-        const payout = getPayout.get(id);
+    async markDemoPayout(id) {
+      return transaction(async () => {
+        const changed = Boolean((await markPayout.run(Date.now(), id)).changes);
+        const payout = await getPayout.get(id);
         if (!payout) throw new ConsultationError(409, 'Деморежим: начисленное вознаграждение по ID записи не найдено.');
         return { changed, amountRub: payout.amountRub };
       });

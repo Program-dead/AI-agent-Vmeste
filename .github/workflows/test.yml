@@ -1,17 +1,35 @@
 name: Node tests
 on:
   push:
-    branches: [deploy/render]
+    branches: [deploy/render, feature/render-postgresql]
   pull_request:
-    branches: [main]
+    branches: [main, deploy/render]
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: davai_test
+          POSTGRES_PASSWORD: local_ci_password
+          POSTGRES_DB: davai_demo_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U davai_test -d davai_demo_tests"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgresql://davai_test:local_ci_password@127.0.0.1:5432/davai_demo_tests
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+          cache: npm
+      - run: npm ci
       - run: npm test
