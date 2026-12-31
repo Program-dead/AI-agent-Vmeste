@@ -3,16 +3,27 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { isAccountLogin, openAccountStore, sessionAgeSeconds } from './account-store.mjs';
 import { ConsultationError } from './consultation-store.mjs';
+import { HttpError, readBody } from './request-body.mjs';
+import {
+  readRuntimeConfig, validDemoLogin, validDemoPassword, validRequestHost, validMutationOrigin
+} from './runtime-config.mjs';
 
-const host = '127.0.0.1';
-const portSetting = process.env.PORT ?? '3000';
-const port = Number(portSetting);
-if (!/^\d+$/.test(portSetting) || !Number.isInteger(port) || port > 65535) {
-  throw new Error('PORT должен быть целым числом от 0 до 65535.');
-}
-
+const runtime = readRuntimeConfig();
+const { host, port, demoMode, secureCookies } = runtime;
 const root = fileURLToPath(new URL('.', import.meta.url));
-const store = openAccountStore(root, process.env.DATA_DIR);
+// Never open a local/persistent database in demonstration mode.
+const demoPdf = demoMode ? await readFile(new URL('demo-education.pdf', import.meta.url)) : null;
+const store = openAccountStore(root, process.env.DATA_DIR, { ephemeral: demoMode });
+if (runtime.demoAdminPassword) {
+  try {
+    if (!await store.administration.createAccount('demo-admin', runtime.demoAdminPassword)) {
+      throw new Error('Не удалось создать демонстрационного администратора.');
+    }
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
 const consultations = store.consultations;
 const cookieName = 'cabinet_sid';
 const adminCookieName = 'administration_sid';
@@ -43,18 +54,14 @@ const staticFiles = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']]
 ]);
 
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 const securityHeaders = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'Referrer-Policy': 'no-referrer',
-  'X-Content-Type-Options': 'nosniff'
+  'X-Content-Type-Options': 'nosniff',
+  ...(secureCookies ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
+  ...(demoMode ? { 'X-Robots-Tag': 'noindex, nofollow, noarchive' } : {})
 };
 
 function reply(response, status, body, contentType, sendBody = true, headers = {}) {
@@ -83,34 +90,46 @@ function sessionToken(request, name = cookieName) {
 function setSessionCookie(response, token, name = cookieName) {
   const maxAge = token ? sessionAgeSeconds : 0;
   const path = name === adminCookieName ? '/api/admin' : '/';
-  response.setHeader('Set-Cookie', `${name}=${token ?? ''}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Strict`);
+  response.setHeader('Set-Cookie', `${name}=${token ?? ''}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secureCookies ? '; Secure' : ''}`);
 }
 
-function authorizeMutation(request, origin) {
-  const origins = request.headersDistinct.origin;
-  const markers = request.headersDistinct['x-requested-with'];
-  if (origins?.length !== 1 || origins[0] !== origin
-      || markers?.length !== 1 || markers[0] !== 'local-cabinet') {
-    throw new HttpError(403, 'Запрос должен исходить из локального кабинета.');
+function authorizeMutation(request) {
+  if (!validMutationOrigin(request.headersDistinct, runtime, server.address().port)) {
+    throw new HttpError(403, 'Запрос должен исходить из кабинета приложения.');
   }
 }
 
-async function readBody(request, contentType, limit) {
-  const providedType = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
-  if (providedType !== contentType) throw new HttpError(415, 'Неподдерживаемый тип данных.');
-  if (Number(request.headers['content-length']) > limit) {
-    throw new HttpError(413, 'Превышен допустимый размер данных.');
-  }
-
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, 'Превышен допустимый размер данных.');
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, size);
+function demoHtml(body, admin) {
+  const warning = admin
+    ? '<strong>Демонстрационный режим.</strong> Не является действующим сервисом психологической помощи; консультации и платежи тестовые. Только вымышленные данные. Вход: demo-admin и отдельно заданный демонстрационный пароль. Все изменения исчезнут после перезапуска.'
+    : '<strong>Демонстрационный режим.</strong> Не является действующим сервисом психологической помощи; консультации и платежи тестовые. Не вводите реальные имена, пароли, медицинские или персональные данные. Используйте сгенерированный логин demo- с 12 строчными hex-символами и пароль Demo! с 32 строчными hex-символами. Текст анкет заменяется вымышленными примерами. Разрешён только <a href="/demo-education.pdf" download>демонстрационный PDF</a>. Все изменения исчезнут после перезапуска.';
+  const adminUnavailable = admin && !runtime.demoAdminPassword ? ' Администратор не настроен.' : '';
+  return body.toString('utf8').replace('<body>', '<body data-demo-mode="true">')
+    .replace('</header>', '</header>\n  <p class="wrap account-hint" role="note">' + warning + adminUnavailable + '</p>')
+    .replace('Укажите вымышленные данные и придумайте пароль для этой локальной версии.', 'Используйте только сгенерированные демонстрационные логин и пароль.')
+    .replace('Локальная версия. Заявки на супервизии и интервизии демонстрационные.', 'Демонстрационная версия. Все заявки и платежи тестовые.')
+    .replace('Локальная версия. Используйте вымышленные данные.', 'Демонстрационная версия. Используйте только вымышленные данные.');
 }
+
+function demoProfile(body, account) {
+  if (!demoMode) return body;
+  const name = account.role === 'psychologist' ? 'Психолог' : 'Супервизор';
+  const prices = {};
+  for (const field of ['consultationPrice', 'individualPrice', 'groupPrice']) {
+    if (Object.hasOwn(body, field)) prices[field] = body[field];
+  }
+  return {
+    ...prices,
+    displayName: `Демо-${name} ${account.login.slice(-12)}`,
+    education: 'Вымышленное образование (демонстрация)',
+    experience: 'Вымышленный опыт (демонстрация)',
+    methods: 'Демонстрационные методы работы',
+    requests: 'Пример запроса (демонстрация)',
+    additionalTraining: 'Вымышленное дополнительное обучение',
+    supervisionTraining: 'Вымышленная подготовка супервизора'
+  };
+}
+
 
 async function readJson(request) {
   const data = await readBody(request, 'application/json', maxJsonBytes);
@@ -212,8 +231,36 @@ function validatePdf(data) {
 }
 
 let hashing = 0;
+// Global per-process limits don't rely on spoofable forwarding headers.
+// Shared demo quotas intentionally favour safety over production availability.
+let authWindow = Date.now();
+let authAttempts = 0;
+let mutationWindow = Date.now();
+let mutations = 0;
+let demoWrites = 0;
+function limitDemoMutation(path) {
+  if (!demoMode || path === '/api/logout' || path === '/api/admin/logout') return;
+  if (Date.now() - mutationWindow >= 60_000) {
+    mutationWindow = Date.now();
+    mutations = 0;
+  }
+  if (mutations >= 120 || demoWrites >= 10_000) {
+    throw new HttpError(429, 'Достигнут лимит запросов демонстрации.');
+  }
+  mutations++;
+  demoWrites++;
+}
+
 async function withPasswordSlot(operation) {
-  if (hashing >= 4) throw new HttpError(429, 'Слишком много одновременных запросов. Повторите попытку.');
+  if (demoMode) {
+    if (Date.now() - authWindow >= 60_000) {
+      authWindow = Date.now();
+      authAttempts = 0;
+    }
+    if (authAttempts >= 30) throw new HttpError(429, 'Слишком много попыток входа. Повторите позже.');
+    authAttempts++;
+  }
+  if (hashing >= (demoMode ? 2 : 4)) throw new HttpError(429, 'Слишком много одновременных запросов. Повторите попытку.');
   hashing += 1;
   try {
     return await operation();
@@ -246,7 +293,7 @@ function requireAdministrator(request, token, confirmLogin = true) {
 }
 
 function validateMeeting(body) {
-  const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+  const topic = demoMode ? 'Демонстрационная интервизия' : typeof body.topic === 'string' ? body.topic.trim() : '';
   if (!topic || topic.length > 160 || !topic.isWellFormed() || /[\u0000-\u001f]/u.test(topic)) {
     throw new HttpError(400, 'Укажите тему встречи длиной до 160 символов.');
   }
@@ -269,6 +316,9 @@ async function handleAdministration(request, response, method, path) {
   if (method === 'POST' && path === '/api/admin/login') {
     const { login, password } = await readJson(request);
     validateCredentials(login, password);
+    if (demoMode && (login !== 'demo-admin' || !validDemoPassword(password))) {
+      throw new HttpError(401, 'Неверный логин или пароль администратора.');
+    }
     const session = await withPasswordSlot(() => administration.authenticate(login, password, token));
     if (!session) throw new HttpError(401, 'Неверный логин или пароль администратора.');
     setSessionCookie(response, session, adminCookieName);
@@ -331,7 +381,7 @@ async function handleAdministration(request, response, method, path) {
       const [, login, action] = profileMatch;
       const account = store.requireSpecialist(login);
       if (method === 'PUT' && !action) {
-        const profile = validateProfile(body, account.role);
+        const profile = validateProfile(demoProfile(body, account), account.role);
         json(response, 200, store.saveProfile(account, profile, user.login));
         return;
       }
@@ -362,9 +412,9 @@ async function handleAdministration(request, response, method, path) {
 }
 
 async function handle(request, response) {
-  const address = host + ':' + server.address().port;
-  const hosts = request.headersDistinct.host;
-  if (hosts?.length !== 1 || hosts[0] !== address) throw new HttpError(400, 'Откройте локальный адрес приложения.');
+  if (!validRequestHost(request.headersDistinct, runtime, server.address().port)) {
+    throw new HttpError(400, 'Откройте разрешённый адрес приложения.');
+  }
 
   const method = request.method;
   const path = request.url;
@@ -372,10 +422,21 @@ async function handle(request, response) {
     response.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   }
   if (method === 'GET' || method === 'HEAD') {
+    if (path === '/healthz') {
+      json(response, 200, { status: 'ok' }, method === 'GET');
+      return;
+    }
+    if (demoMode && path === '/demo-education.pdf') {
+      reply(response, 200, demoPdf, 'application/octet-stream', method === 'GET', {
+        'Content-Disposition': 'attachment; filename="demo-education.pdf"'
+      });
+      return;
+    }
     const asset = staticFiles.get(path);
     if (asset) {
       const [name, contentType] = asset;
-      const body = await readFile(new URL(name, import.meta.url));
+      let body = await readFile(new URL(name, import.meta.url));
+      if (demoMode && contentType.startsWith('text/html')) body = demoHtml(body, path === '/admin');
       reply(response, 200, body, contentType, method === 'GET');
       return;
     }
@@ -402,7 +463,8 @@ async function handle(request, response) {
       return;
     }
   } else {
-    authorizeMutation(request, 'http://' + address);
+    authorizeMutation(request);
+    limitDemoMutation(path);
   }
 
   if (path.startsWith('/api/admin/')) {
@@ -419,6 +481,12 @@ async function handle(request, response) {
     const { login, password, role } = await readJson(request);
     validateCredentials(login, password);
     const register = path === '/api/register';
+    if (demoMode && (!validDemoLogin(login) || !validDemoPassword(password))) {
+      throw new HttpError(400, 'Используйте вымышленные демонстрационные логин и пароль указанного формата.');
+    }
+    if (demoMode && register && store.administration.users().length + hashing >= 500) {
+      throw new HttpError(429, 'Достигнут лимит демонстрационных аккаунтов.');
+    }
     if (register && !roles.includes(role)) throw new HttpError(400, 'Выберите доступную роль.');
     const session = await withPasswordSlot(() => register
       ? store.register(login, password, role, token)
@@ -500,14 +568,17 @@ async function handle(request, response) {
     requireAccount(request, token, allowed);
     const body = await readJson(request);
     const account = requireAccount(request, token, allowed);
-    const profile = validateProfile(body, account.role);
+    const profile = validateProfile(demoProfile(body, account), account.role);
     json(response, 200, store.saveProfile(account, profile));
     return;
   }
   if (method === 'PUT' && path === '/api/education') {
     const allowed = ['psychologist'];
     requireAccount(request, token, allowed);
-    const pdf = await readBody(request, 'application/pdf', maxPdfBytes);
+    const pdf = await readBody(request, 'application/pdf', demoMode ? demoPdf.length : maxPdfBytes);
+    if (demoMode && !pdf.equals(demoPdf)) {
+      throw new HttpError(400, 'В деморежиме разрешён только предоставленный демонстрационный PDF.');
+    }
     validatePdf(pdf);
     const account = requireAccount(request, token, allowed);
     json(response, 200, store.saveEducation(account, pdf));
@@ -527,18 +598,20 @@ const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, 
       json(response, error.status, { error: error.message }, request.method !== 'HEAD');
       return;
     }
-    console.error('Ошибка обработки запроса:', error.message);
-    json(response, 500, { error: 'Ошибка локального сервера.' }, request.method !== 'HEAD');
+    console.error('Ошибка обработки запроса:', demoMode ? error.name : error.message);
+    json(response, 500, { error: 'Ошибка сервера.' }, request.method !== 'HEAD');
   });
 });
 
 server.on('error', (error) => {
-  console.error('Не удалось запустить локальный сервер:', error.message);
+  console.error('Не удалось запустить сервер:', error.message);
   store.close();
   process.exitCode = 1;
 });
 server.listen(port, host, () => {
   console.log(`Давай вместе: http://${host}:${server.address().port}`);
+  if (runtime.publicOrigin) console.log(`Публичный адрес: ${runtime.publicOrigin}`);
+  if (demoMode) console.log('Деморежим: SQLite в памяти, только вымышленные данные.');
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => server.close(() => store.close()));

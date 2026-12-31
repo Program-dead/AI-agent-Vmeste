@@ -102,6 +102,10 @@ function apiFor(origin, sessionOwners) {
       headers,
       body: contentType === 'application/json' && body !== undefined ? JSON.stringify(body) : body,
       signal: AbortSignal.timeout(6000),
+    }).catch(error => {
+      const bytes = typeof body === 'string' ? Buffer.byteLength(body) : Buffer.isBuffer(body) ? body.length : undefined;
+      const detail = bytes === undefined ? '' : ` (${bytes} bytes)`;
+      throw new Error(`${method} ${path}${detail}: ${error.message}`, { cause: error });
     });
     const data = await response.json();
     assert.equal(response.status, status, method + ' ' + path + ' → ' + JSON.stringify(data));

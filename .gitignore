@@ -4,3 +4,6 @@ accounts.sqlite
 accounts.sqlite-journal
 accounts.sqlite-wal
 accounts.sqlite-shm
+/node_modules/
+/.env
+/.env.*
