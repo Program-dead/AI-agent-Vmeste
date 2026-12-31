@@ -1,6 +1,1 @@
-export class ConsultationError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+export { ApplicationError as ConsultationError } from './application-error.mjs';
