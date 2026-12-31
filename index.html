@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Давай вместе — психологическая поддержка онлайн</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Перейти к содержанию</a>
+  <header class="site-header wrap">
+    <a class="brand" href="#home">Давай вместе<span>.</span></a>
+    <nav aria-label="Основные разделы">
+      <a href="#psychologists">Психологи</a>
+      <a href="#supervisors">Супервизоры</a>
+      <a href="#groups">Интервизии</a>
+      <a href="#account">Личный кабинет</a>
+    </nav>
+  </header>
+  <main class="wrap" id="content" tabindex="-1">
+    <div id="home">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">Психологическая поддержка онлайн</p>
+          <h1 id="home-title" tabindex="-1">Поговорить о том, что важно</h1>
+          <p class="intro">Выберите психолога, с которым вам хотелось бы поговорить. Стоимость онлайн-консультации указана в анкете.</p>
+          <a class="button" href="#psychologists">Найти психолога <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="art" aria-hidden="true"><i></i><i></i><i></i></div>
+      </section>
+      <section class="directions" aria-labelledby="directions-title">
+        <h2 id="directions-title">Какую поддержку вы ищете?</h2>
+        <div class="grid">
+          <a class="tile" href="#psychologists"><h3>Психологи <span aria-hidden="true">↗</span></h3><p>Индивидуальные консультации онлайн.</p></a>
+          <a class="tile" href="#supervisors"><h3>Супервизоры <span aria-hidden="true">↗</span></h3><p>Обсуждение практики с опытным коллегой.</p></a>
+          <a class="tile" href="#groups"><h3>Интервизии <span aria-hidden="true">↗</span></h3><p>Групповые встречи для психологов.</p></a>
+        </div>
+      </section>
+    </div>
+    <section id="catalog" hidden aria-labelledby="catalog-title">
+      <a id="catalog-back" class="back" href="#home">← На главную</a>
+      <h1 id="catalog-title" tabindex="-1"></h1>
+      <p class="intro" id="catalog-description"></p>
+      <p class="catalog-note" id="catalog-demo" hidden>Демонстрационные данные</p>
+      <form id="catalog-search" role="search" hidden>
+        <label>Поиск по имени или направлению
+          <input name="query" type="search" autocomplete="off" maxlength="120">
+        </label>
+      </form>
+      <p id="catalog-feedback" class="account-feedback" role="status"></p>
+      <button id="catalog-retry" class="button button-secondary" type="button" hidden>Повторить</button>
+      <div class="grid" id="cards"></div>
+      <div id="public-profile" hidden></div>
+    </section>
+    <section id="account" hidden aria-labelledby="account-title">
+      <a class="back" href="#home">← На главную</a>
+      <h1 id="account-title" tabindex="-1">Личный кабинет</h1>
+      <div id="account-file-guide" class="card account-panel" hidden>
+        <p>Откройте PowerShell в папке проекта и запустите <code>node .\server.mjs</code>.</p>
+        <p><a href="http://127.0.0.1:3000/#account">Открыть кабинет на локальном сервере</a></p>
+      </div>
+      <p id="account-loading" class="account-feedback" role="status"></p>
+      <button id="account-retry" class="button" type="button" hidden>Повторить</button>
+      <div id="account-auth" class="card account-panel" hidden>
+        <h2 id="auth-title" tabindex="-1">Вход</h2>
+        <p class="account-hint">Укажите вымышленные данные и придумайте пароль для этой локальной версии.</p>
+        <form id="auth-form" method="post">
+          <label>Логин
+            <input name="login" required minlength="3" maxlength="32" pattern="[a-z0-9_\-]{3,32}" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="login-hint">
+          </label>
+          <p id="login-hint" class="account-hint" hidden>От 3 до 32 символов. Строчные латинские буквы, цифры, дефис или подчёркивание.</p>
+          <label>Пароль
+            <input name="password" type="password" required minlength="10" maxlength="128" autocomplete="current-password" aria-describedby="password-hint">
+          </label>
+          <p id="password-hint" class="account-hint" hidden>От 10 до 128 символов.</p>
+          <label id="auth-role-field" hidden>Тип кабинета
+            <select name="role" required disabled>
+              <option value="client">Клиент</option>
+              <option value="psychologist">Психолог</option>
+              <option value="supervisor">Супервизор</option>
+            </select>
+          </label>
+          <div class="account-actions">
+            <button id="auth-submit" class="button" type="submit">Войти</button>
+            <button id="auth-toggle" class="button button-secondary" type="button">Создать аккаунт</button>
+          </div>
+          <p id="auth-feedback" class="account-feedback" role="status"></p>
+        </form>
+      </div>
+      <p id="booking-sign-in" class="account-hint" hidden>Чтобы подтвердить выбранное время, войдите в кабинет клиента.</p>
+      <div id="account-dashboard" hidden>
+        <div class="card account-panel">
+          <h2 id="dashboard-title" tabindex="-1"></h2>
+          <p class="account-login">Логин <strong id="account-login"></strong></p>
+          <p id="profile-status" class="account-profile-status" role="status"></p>
+          <p id="account-status-help" class="account-hint"></p>
+          <div class="account-actions">
+            <a id="client-catalog-link" class="button" href="#psychologists" hidden>Посмотреть психологов</a>
+            <button id="account-logout" class="button button-secondary" type="button">Выйти</button>
+          </div>
+          <p id="logout-feedback" class="account-feedback" role="status"></p>
+        </div>
+        <div id="consultation-panels" class="account-forms" hidden>
+          <section class="card" aria-labelledby="appointments-title">
+            <h2 id="appointments-title">Записи на консультации</h2>
+            <div id="booking-selection" hidden>
+              <p id="booking-selection-details" class="account-hint"></p>
+              <div class="account-actions">
+                <button id="booking-confirm" class="button" type="button">Подтвердить запись</button>
+                <a id="booking-back" class="button button-secondary">Выбрать другое время</a>
+              </div>
+            </div>
+            <div class="account-actions">
+              <button id="appointments-refresh" class="button button-secondary" type="button">Обновить записи</button>
+            </div>
+            <p id="appointments-feedback" class="account-feedback" role="status"></p>
+            <div id="appointment-list"></div>
+          </section>
+          <section id="schedule-panel" class="card" aria-labelledby="schedule-title" hidden>
+            <h2 id="schedule-title">Свободное время</h2>
+            <form id="slot-form" method="post">
+              <label>Начало консультации, МСК
+                <input id="slot-start" type="datetime-local" name="startsAt" required>
+              </label>
+              <p class="account-hint">Консультация длится 50 минут.</p>
+              <button class="button" type="submit">Добавить время</button>
+            </form>
+            <p id="slots-feedback" class="account-feedback" role="status"></p>
+            <div id="slot-list"></div>
+          </section>
+        </div>
+        <div id="specialist-forms" class="account-forms" hidden>
+          <section class="card" aria-labelledby="profile-title">
+            <h2 id="profile-title">Анкета</h2>
+            <p class="account-hint">Используйте вымышленные сведения. После публикации эти поля будут видны в каталоге.</p>
+            <form id="profile-form" method="post">
+              <label>Имя для анкеты
+                <input name="displayName" required maxlength="80" autocomplete="off">
+              </label>
+              <label><span id="education-label">Образование</span>
+                <textarea name="education" required maxlength="500" rows="3"></textarea>
+              </label>
+              <label>Опыт работы
+                <textarea name="experience" required maxlength="1000" rows="3"></textarea>
+              </label>
+              <label><span id="methods-label">Методы и направления работы</span>
+                <textarea name="methods" required maxlength="1000" rows="3"></textarea>
+              </label>
+              <fieldset id="psychologist-fields" hidden disabled>
+                <legend>Психологическая консультация</legend>
+                <label>Запросы, с которыми вы работаете
+                  <textarea name="requests" required maxlength="1000" rows="3"></textarea>
+                </label>
+                <label>Дополнительное обучение (необязательно)
+                  <textarea name="additionalTraining" maxlength="500" rows="3"></textarea>
+                </label>
+                <label>Стоимость консультации, ₽
+                  <input name="consultationPrice" type="number" min="1" max="1000000" step="1" inputmode="numeric" required>
+                </label>
+              </fieldset>
+              <fieldset id="supervisor-fields" hidden disabled>
+                <legend>Супервизия</legend>
+                <label>Подготовка по супервизии
+                  <textarea name="supervisionTraining" required maxlength="500" rows="3"></textarea>
+                </label>
+                <label>Стоимость индивидуальной супервизии, ₽
+                  <input name="individualPrice" type="number" min="1" max="1000000" step="1" inputmode="numeric" required>
+                </label>
+                <label>Стоимость групповой супервизии, ₽
+                  <input name="groupPrice" type="number" min="1" max="1000000" step="1" inputmode="numeric" required>
+                </label>
+              </fieldset>
+              <button class="button" type="submit">Сохранить анкету</button>
+              <p id="profile-feedback" class="account-feedback" role="status"></p>
+            </form>
+          </section>
+          <section id="education-panel" class="card" aria-labelledby="education-title" hidden>
+            <h2 id="education-title">Документ об образовании</h2>
+            <p id="education-hint" class="account-hint">Для завершения анкеты загрузите вымышленный PDF до 2 МиБ. Используйте демонстрационный файл без персональных данных.</p>
+            <p id="education-status" class="account-profile-status"></p>
+            <form id="education-form" method="post" enctype="multipart/form-data">
+              <label>Демонстрационный PDF
+                <input name="pdf" type="file" accept=".pdf,application/pdf" required aria-describedby="education-hint">
+              </label>
+              <button id="education-submit" class="button" type="submit">Загрузить PDF</button>
+              <p id="education-feedback" class="account-feedback" role="status"></p>
+            </form>
+          </section>
+        </div>
+      </div>
+      <noscript><p>Для работы личного кабинета нужен JavaScript.</p></noscript>
+    </section>
+  </main>
+  <footer class="wrap footer">Локальная версия. Заявки на супервизии и интервизии демонстрационные.</footer>
+  <dialog id="request" aria-labelledby="request-title" aria-describedby="request-details request-note">
+    <div class="dialog-body">
+      <button class="close" type="button" aria-label="Закрыть">×</button>
+      <h2 id="request-title"></h2>
+      <p id="request-details"></p>
+      <p id="request-note" class="request-note">Пробная заявка. Введите вымышленные данные, чтобы проверить форму. Данные не отправляются, запись не создаётся.</p>
+      <form id="request-form" method="dialog" autocomplete="off">
+        <label id="format-field" hidden>Формат супервизии
+          <select name="format"></select>
+        </label>
+        <label>Имя <input name="name" required pattern=".*\S.*" maxlength="80" autofocus></label>
+        <label>Электронная почта <input name="email" type="email" required maxlength="120"></label>
+        <button class="button" type="submit">Проверить заявку</button>
+      </form>
+      <p id="confirmation" role="status" tabindex="-1" hidden>Пробная заявка заполнена. Данные не отправлены.</p>
+    </div>
+  </dialog>
+</body>
+</html>

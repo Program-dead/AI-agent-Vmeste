@@ -1,0 +1,6 @@
+/.local-data/
+/.test-data*/
+accounts.sqlite
+accounts.sqlite-journal
+accounts.sqlite-wal
+accounts.sqlite-shm

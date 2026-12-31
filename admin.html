@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Администрирование — Давай вместе</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Перейти к содержанию</a>
+  <header class="site-header wrap">
+    <a class="brand" href="/">Давай вместе<span>.</span></a>
+    <a class="back" href="/">На сайт</a>
+  </header>
+  <main class="wrap admin" id="content" tabindex="-1">
+    <h1>Администрирование</h1>
+    <p id="admin-feedback" class="account-feedback" role="status"></p>
+    <form class="card account-panel" id="admin-login" method="post" hidden>
+      <label>Логин администратора
+        <input name="login" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false">
+      </label>
+      <label>Пароль
+        <input name="password" type="password" required maxlength="128" autocomplete="current-password">
+      </label>
+      <button class="button" type="submit">Войти</button>
+    </form>
+    <div id="admin-workspace" hidden>
+      <p class="account-login" id="admin-identity"></p>
+      <div class="account-actions">
+        <button class="button button-secondary" id="admin-refresh" type="button">Обновить данные</button>
+        <button class="button button-secondary" id="admin-logout" type="button">Выйти</button>
+      </div>
+      <details class="card admin-section">
+        <summary>Пользователи</summary>
+        <ul class="consultation-list" id="admin-users"></ul>
+      </details>
+      <details class="card admin-section" open>
+        <summary>Анкеты психологов и супервизоров</summary>
+        <div id="admin-profiles">
+          <label for="admin-profile-select">Анкета специалиста</label>
+          <select id="admin-profile-select"></select>
+        </div>
+        <p id="admin-profile-feedback" class="account-feedback" role="status"></p>
+        <div id="admin-profile-detail"></div>
+      </details>
+      <details class="card admin-section">
+        <summary>Записи и тестовые выплаты</summary>
+        <p class="account-hint">Демонстрационный финансовый учёт.</p>
+        <p id="admin-finance-feedback" class="account-feedback" role="status"></p>
+        <ul class="consultation-list" id="admin-appointments"></ul>
+      </details>
+      <details class="card admin-section">
+        <summary>Интервизии</summary>
+        <p id="admin-meeting-feedback" class="account-feedback" role="status"></p>
+        <div id="admin-meeting-create"></div>
+        <ul class="consultation-list" id="admin-meetings"></ul>
+      </details>
+    </div>
+    <noscript><p>Для работы панели нужен JavaScript.</p></noscript>
+  </main>
+  <footer class="wrap footer">Локальная версия. Используйте вымышленные данные.</footer>
+</body>
+</html>
